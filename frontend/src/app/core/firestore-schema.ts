@@ -24,6 +24,12 @@ export const PRAYER_NAMES: Record<SalahKey, string> = {
 export interface TimePair {
   adhan: string;
   iqamah: string;
+  /**
+   * Set when the time follows the sun: "sunrise-90", "sunset+90", or (iqamah only) "adhan+10".
+   * The clock time beside it is then only what it worked out to when saved.
+   */
+  adhanRule?: string;
+  iqamahRule?: string;
 }
 
 export interface PrayerDoc {
@@ -74,28 +80,71 @@ export const isAdjustment = (a: unknown): a is Adjustment =>
   Number.isInteger((a as Adjustment).minutes) &&
   Math.abs((a as Adjustment).minutes) <= 720;
 
-/** One prayer's schedule in minutes after midnight. */
+/**
+ * How a time is set: `minutes` after midnight ('clock'), or after sunrise, sunset or the prayer's
+ * own adhan (negative = before).
+ */
+export interface TimeSpec {
+  from: 'clock' | 'sunrise' | 'sunset' | 'adhan';
+  minutes: number;
+}
+export interface SpecPair {
+  adhan: TimeSpec;
+  iqamah: TimeSpec;
+}
+
+/** "05:40", "sunrise-90", "sunset+90" or "adhan+10" → TimeSpec; null if it's none of these. */
+export function parseSpec(v: unknown): TimeSpec | null {
+  if (isHhmm(v)) return { from: 'clock', minutes: hhmmToMinutes(v) };
+  const m = typeof v === 'string' ? v.match(/^(sunrise|sunset|adhan)([+-]\d{1,3})$/) : null;
+  return m && { from: m[1] as TimeSpec['from'], minutes: Number(m[2]) || 0 };
+}
+
+export const formatSpec = ({ from, minutes }: TimeSpec): string =>
+  from === 'clock' ? minutesToHhmm(minutes) : `${from}${minutes < 0 ? '-' : '+'}${Math.abs(minutes)}`;
+
+/** A Firestore adhan/iqamah pair as specs: each one's rule if it has a readable one, else its clock time. */
+export function specsOf(v: unknown): SpecPair | null {
+  const p = v as Partial<Record<keyof TimePair, unknown>> | null | undefined;
+  const adhanRule = parseSpec(p?.adhanRule);
+  const adhan = adhanRule && adhanRule.from !== 'adhan' ? adhanRule : isHhmm(p?.adhan) ? parseSpec(p.adhan) : null;
+  const iqamah = parseSpec(p?.iqamahRule) ?? (isHhmm(p?.iqamah) ? parseSpec(p.iqamah) : null);
+  return adhan && iqamah && { adhan, iqamah };
+}
+
+/** One prayer's schedule. */
 export interface PrayerSchedule {
-  current: { adhan: number; iqamah: number };
-  next: { adhan: number; iqamah: number; effectiveDate: string } | null;
+  current: SpecPair;
+  next: (SpecPair & { effectiveDate: string }) | null;
   adjustments: Adjustment[];
 }
 
 /**
- * The adhan and iqamah in effect on `date` (YYYY-MM-DD): next week's times from their start date,
+ * How the adhan and iqamah are set on `date` (YYYY-MM-DD): next week's times from their start date,
  * otherwise this week's; plus every +/- change dated on or before `date`. Next week's times are
  * exactly as entered, so only changes on or after its start date apply on top of them.
  * Used by both the display and the admin page, so they always agree.
  */
-export function timesOn(p: PrayerSchedule, date: string): { adhan: number; iqamah: number } {
+export function specsOn(p: PrayerSchedule, date: string): SpecPair {
   const useNext = !!p.next && p.next.effectiveDate <= date;
   const base = useNext ? p.next! : p.current;
   const from = useNext ? p.next!.effectiveDate : '';
   const shift = p.adjustments
     .filter((a) => a.date >= from && a.date <= date)
     .reduce((sum, a) => sum + a.minutes, 0);
-  const wrap = (m: number) => (((m + shift) % 1440) + 1440) % 1440;
-  return { adhan: wrap(base.adhan), iqamah: wrap(base.iqamah) };
+  const move = ({ from, minutes }: TimeSpec): TimeSpec => {
+    if (from === 'adhan') return { from, minutes }; // Moves with the adhan already.
+    const m = minutes + shift;
+    return { from, minutes: from === 'clock' ? ((m % 1440) + 1440) % 1440 : m };
+  };
+  return { adhan: move(base.adhan), iqamah: move(base.iqamah) };
+}
+
+/** The clock times (minutes after midnight) of a pair on a day with this sunrise and sunset. */
+export function resolveSpecs(p: SpecPair, sun: { sunrise: number; sunset: number }): { adhan: number; iqamah: number } {
+  const at = { clock: 0, sunrise: sun.sunrise, sunset: sun.sunset };
+  const adhan = p.adhan.minutes + (p.adhan.from === 'adhan' ? 0 : at[p.adhan.from]);
+  return { adhan, iqamah: p.iqamah.minutes + (p.iqamah.from === 'adhan' ? adhan : at[p.iqamah.from]) };
 }
 
 /** "05:40" → 340. */

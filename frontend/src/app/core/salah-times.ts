@@ -1,7 +1,7 @@
-import { PRAYER_KEYS, SalahKey, timesOn } from './firestore-schema';
-import { AdhanOffsets, IqamahDay, SalahTimes, SunDay, WeeklySchedule } from './masjid-parse';
+import { PRAYER_KEYS, resolveSpecs, SalahKey, SpecPair, specsOn } from './firestore-schema';
+import { AdhanOffsets, IqamahDay, SunDay, WeeklySchedule } from './masjid-parse';
 import { CalcMethod, computeDay, DayTimes, PrayerLocation } from './prayer-calc';
-import { Ymd, ymdKey, zonedDateTime } from './zoned-time';
+import { Ymd, ymdKey, zonedDateTime, zonedMidnight } from './zoned-time';
 
 /**
  * Which adhan and iqamah apply on a date. Plain functions shared by the display (PrayerStore) and
@@ -28,31 +28,50 @@ const minutes = (n: number) => n * 60_000;
  * Sunrise and sunset for a date: iqamah.ca's published times when it has the date, otherwise
  * calculated. Sunset is the Maghrib adhan.
  */
-export function publishedSun(inputs: ScheduleInputs, ymd: Ymd, calc: DayTimes): { sunrise: Date; sunset: Date } {
+export function publishedSun(
+  inputs: Pick<ScheduleInputs, 'location' | 'sun'>,
+  ymd: Ymd,
+  calc: DayTimes,
+): { sunrise: Date; sunset: Date } {
   const day = inputs.sun.get(ymdKey(ymd));
   if (!day) return { sunrise: calc.sunrise, sunset: calc.maghrib };
   const tz = inputs.location.timeZone;
   return { sunrise: zonedDateTime(ymd, day.sunrise, tz), sunset: zonedDateTime(ymd, day.sunset, tz) };
 }
 
+/** The same sunrise and sunset, in minutes after local midnight. */
+export function sunMinutes(inputs: Pick<ScheduleInputs, 'location' | 'sun'>, ymd: Ymd): SunDay {
+  return toMinutes(publishedSun(inputs, ymd, computeDay(ymd, inputs.location)), ymd, inputs.location.timeZone);
+}
+
+function toMinutes(sun: { sunrise: Date; sunset: Date }, ymd: Ymd, timeZone: string): SunDay {
+  const midnight = zonedMidnight(ymd, timeZone).getTime();
+  const mins = (d: Date) => Math.round((d.getTime() - midnight) / 60_000);
+  return { sunrise: mins(sun.sunrise), sunset: mins(sun.sunset) };
+}
+
 /**
- * The admin page's times for a date: next week's from its effective date, otherwise this week's,
- * plus any dated +/- changes (see timesOn).
+ * How the admin page sets a date's times: next week's from its effective date, otherwise this week's,
+ * plus any dated +/- changes (see specsOn).
  * Null when the admin page hasn't published times (the CSV schedule is used instead).
  */
-export function weeklyFor(weekly: WeeklySchedule | null, ymd: Ymd): Record<SalahKey, SalahTimes> | null {
+export function weeklyFor(weekly: WeeklySchedule | null, ymd: Ymd): Record<SalahKey, SpecPair> | null {
   if (!weekly) return null;
   const key = ymdKey(ymd);
-  return Object.fromEntries(PRAYER_KEYS.map((k) => [k, timesOn(weekly.get(k)!, key)])) as Record<SalahKey, SalahTimes>;
+  return Object.fromEntries(PRAYER_KEYS.map((k) => [k, specsOn(weekly.get(k)!, key)])) as Record<SalahKey, SpecPair>;
 }
 
 /** Adhan and iqamah for a date: the admin page's times, else the CSV (adhan = iqamah − minutes). */
-export function salahFor(inputs: ScheduleInputs, ymd: Ymd, sunset: Date): DaySalah | null {
+export function salahFor(inputs: ScheduleInputs, ymd: Ymd, sun: { sunrise: Date; sunset: Date }): DaySalah | null {
   const tz = inputs.location.timeZone;
   const at = (mins: number) => zonedDateTime(ymd, mins, tz);
   const weekly = weeklyFor(inputs.weekly, ymd);
   if (weekly) {
-    const entry = (k: SalahKey) => [k, { adhan: at(weekly[k].adhan), iqamah: at(weekly[k].iqamah) }];
+    const day = toMinutes(sun, ymd, tz);
+    const entry = (k: SalahKey) => {
+      const { adhan, iqamah } = resolveSpecs(weekly[k], day);
+      return [k, { adhan: at(adhan), iqamah: at(iqamah) }];
+    };
     return Object.fromEntries(PRAYER_KEYS.map(entry));
   }
   const day = inputs.schedule.get(ymdKey(ymd));
@@ -61,7 +80,7 @@ export function salahFor(inputs: ScheduleInputs, ymd: Ymd, sunset: Date): DaySal
     fajr: at(day.fajr),
     dhuhr: at(day.dhuhr),
     asr: at(day.asr),
-    maghrib: 'afterSunset' in day.maghrib ? new Date(sunset.getTime() + minutes(day.maghrib.afterSunset)) : at(day.maghrib.at),
+    maghrib: 'afterSunset' in day.maghrib ? new Date(sun.sunset.getTime() + minutes(day.maghrib.afterSunset)) : at(day.maghrib.at),
     isha: at(day.isha),
   };
   const entry = (k: SalahKey) => [k, { iqamah: iqamah[k], adhan: new Date(iqamah[k].getTime() - minutes(inputs.offsets[k])) }];
@@ -70,6 +89,5 @@ export function salahFor(inputs: ScheduleInputs, ymd: Ymd, sunset: Date): DaySal
 
 /** The published adhan and iqamah for a date, or null when no schedule covers it. */
 export function publishedSalahOn(inputs: ScheduleInputs, ymd: Ymd): DaySalah | null {
-  const { sunset } = publishedSun(inputs, ymd, computeDay(ymd, inputs.location, inputs.method));
-  return salahFor(inputs, ymd, sunset);
+  return salahFor(inputs, ymd, publishedSun(inputs, ymd, computeDay(ymd, inputs.location, inputs.method)));
 }

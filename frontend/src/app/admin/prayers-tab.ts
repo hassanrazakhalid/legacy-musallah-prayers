@@ -3,24 +3,30 @@ import { collection, doc, onSnapshot, serverTimestamp, Timestamp, writeBatch } f
 import { adminDb as db } from './admin-firebase';
 import {
   Adjustment,
+  formatSpec,
   hhmmToMinutes,
   isAdjustment,
-  isHhmm,
   minutesToHhmm,
+  parseSpec,
   PRAYER_KEYS,
   PRAYER_NAMES,
   PrayerDoc,
   PrayerSchedule,
   PRAYERS,
+  resolveSpecs,
   SalahKey,
-  timesOn,
+  SpecPair,
+  specsOf,
+  specsOn,
+  TimePair,
 } from '../core/firestore-schema';
 import { MasjidData } from '../core/masjid-data';
-import { addDays, ymdKey } from '../core/zoned-time';
+import { addDays, Ymd, ymdKey } from '../core/zoned-time';
 import { AdminAuth, errorMessage } from './admin-auth';
-import { comingSunday, prayersFromFiles, todayKey } from './from-files';
-import { TimeField } from './time-field';
+import { comingSunday, prayersFromFiles, sunOn, todayKey } from './from-files';
+import { RuleField } from './rule-field';
 
+/** Times are "HH:mm", or a rule: "sunrise-90", "sunset+90", "adhan+10" (see parseSpec). */
 interface Row {
   key: SalahKey;
   adhan: string;
@@ -56,7 +62,7 @@ const formatDelta = (n: number) => (n > 0 ? `+${n}` : String(n));
 
 /** 300 or "05:00" → "5:00 AM". */
 function clock(t: string | number): string {
-  const mins = typeof t === 'number' ? t : hhmmToMinutes(t);
+  const mins = (((typeof t === 'number' ? t : hhmmToMinutes(t)) % 1440) + 1440) % 1440;
   const h = Math.floor(mins / 60);
   return `${h % 12 || 12}:${String(mins % 60).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 }
@@ -68,25 +74,36 @@ function longDate(iso: string): string {
   );
 }
 
-function plusDays(iso: string, days: number): string {
+function toYmd(iso: string): Ymd {
   const [y, m, d] = iso.split('-').map(Number);
-  return ymdKey(addDays({ y, m, d }, days));
+  return { y, m, d };
 }
+
+const plusDays = (iso: string, days: number) => ymdKey(addDays(toYmd(iso), days));
+
+/** How far ahead to look for a sun-based time crossing a fixed one. */
+const LOOKAHEAD_DAYS = 60;
+
+function toPair(adhan: string, iqamah: string): SpecPair | null {
+  const a = parseSpec(adhan);
+  const i = parseSpec(iqamah);
+  return a && i && { adhan: a, iqamah: i };
+}
+const followsSun = (p: SpecPair) => [p.adhan.from, p.iqamah.from].some((f) => f === 'sunrise' || f === 'sunset');
 
 /** A form row as a schedule, or null while its times aren't valid. */
 function toSchedule(r: Row, effectiveDate: string, changeDates: string[]): PrayerSchedule | null {
-  if (!isHhmm(r.adhan) || !isHhmm(r.iqamah)) return null;
-  const hasNext = isHhmm(r.nextAdhan) && isHhmm(r.nextIqamah) && !!effectiveDate;
+  const current = toPair(r.adhan, r.iqamah);
+  if (!current) return null;
+  const next = toPair(r.nextAdhan, r.nextIqamah);
   const adjustments: Adjustment[] = [];
   changeDates.forEach((date, i) => {
     const minutes = parseDelta(r.changes[i] ?? '');
     if (date && minutes) adjustments.push({ date, minutes });
   });
   return {
-    current: { adhan: hhmmToMinutes(r.adhan), iqamah: hhmmToMinutes(r.iqamah) },
-    next: hasNext
-      ? { adhan: hhmmToMinutes(r.nextAdhan), iqamah: hhmmToMinutes(r.nextIqamah), effectiveDate }
-      : null,
+    current,
+    next: next && effectiveDate ? { ...next, effectiveDate } : null,
     adjustments,
   };
 }
@@ -98,7 +115,7 @@ function toSchedule(r: Row, effectiveDate: string, changeDates: string[]): Praye
  */
 @Component({
   selector: 'app-prayers-tab',
-  imports: [TimeField],
+  imports: [RuleField],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(window:beforeunload)': 'onBeforeUnload($event)' },
   template: `
@@ -177,12 +194,16 @@ function toSchedule(r: Row, effectiveDate: string, changeDates: string[]): Praye
               <th class="name" scope="row">{{ names[r.key] }}</th>
               @for (f of fields; track f) {
                 <td [class.next-col]="f.startsWith('next')" [class.changed]="isChanged(r, f)">
-                  <app-time-field
+                  <app-rule-field
                     [value]="r[f]"
                     (valueChange)="set(i, f, $event)"
                     [invalid]="invalid().has(r.key + f)"
                     [label]="names[r.key] + ' ' + labels[f]"
                     [defaultAmPm]="r.key === 'fajr' ? 'AM' : 'PM'"
+                    [sunMinutes]="r.key === 'maghrib' ? 0 : 90"
+                    [canFollowAdhan]="f === 'iqamah' || f === 'nextIqamah'"
+                    [resolved]="resolved()[i][f]"
+                    [resolvedOn]="f.startsWith('next') ? dateLabel() : 'today'"
                   />
                 </td>
               }
@@ -211,6 +232,13 @@ function toSchedule(r: Row, effectiveDate: string, changeDates: string[]): Praye
       </table>
     </div>
 
+    @if (warnings().length) {
+      <ul class="notice warnings">
+        @for (w of warnings(); track w) {
+          <li>{{ w }}</li>
+        }
+      </ul>
+    }
     @if (errors().length) {
       <ul class="errors">
         @for (e of errors(); track e) {
@@ -222,6 +250,8 @@ function toSchedule(r: Row, effectiveDate: string, changeDates: string[]): Praye
     <p class="help">
       The display shows this week's times, then switches to next week's on {{ dateLabel() }}.
       Leave a prayer's next-week cells empty if it doesn't change. Highlighted cells differ from this week.
+      <br />Before/After sunrise or sunset: the time is worked out again every day. "After adhan" keeps the iqamah that
+      many minutes behind the adhan. The small time is what it comes to on the day shown.
       <br />± columns: from that date, adhan and iqamah move by the minutes typed (e.g. <code>+10</code> or
       <code>-15</code>), on top of the times before it, and stay moved. The small time is the resulting iqamah.
       Next week's times are used as entered, so only ± dates on or after its start shift them.
@@ -256,6 +286,13 @@ function toSchedule(r: Row, effectiveDate: string, changeDates: string[]): Praye
     }
     input.delta.filled {
       border-color: #8cc8ff;
+    }
+    .grid td {
+      vertical-align: top;
+    }
+    .warnings {
+      margin: 1rem 0 0;
+      padding-left: 2rem;
     }
     .preview {
       font-size: 0.75rem;
@@ -299,6 +336,23 @@ export class PrayersTab {
   protected readonly invalid = computed(() => new Set(this.check().cells));
   protected readonly badDates = computed(() => new Set(this.check().badDates));
   protected readonly errors = computed(() => this.check().messages);
+  protected readonly warnings = computed(() => this.check().warnings);
+
+  /** For each row: the clock times of its rules, today and on next week's first day ("HH:mm", or ''). */
+  protected readonly resolved = computed(() =>
+    this.form().rows.map((r): Record<TimeKey, string> => {
+      const now = this.clockTimes(toPair(r.adhan, r.iqamah), this.today);
+      const next = this.clockTimes(toPair(r.nextAdhan, r.nextIqamah), this.form().effectiveDate);
+      // The adhan can be worked out before its iqamah is filled in.
+      const adhanOnly = (v: string, date: string) => this.clockTimes(toPair(v, v), date)?.adhan ?? '';
+      return {
+        adhan: now?.adhan ?? adhanOnly(r.adhan, this.today),
+        iqamah: now?.iqamah ?? '',
+        nextAdhan: next?.adhan ?? adhanOnly(r.nextAdhan, this.form().effectiveDate),
+        nextIqamah: next?.iqamah ?? '',
+      };
+    }),
+  );
 
   /** For each row and ± column: the times in effect from that date, if the row is valid. */
   protected readonly preview = computed(() => {
@@ -307,7 +361,7 @@ export class PrayersTab {
       const schedule = toSchedule(r, effectiveDate, changeDates);
       return changeDates.map((d, c) => {
         if (!schedule || !d || !r.changes[c]) return null;
-        const t = timesOn(schedule, d);
+        const t = resolveSpecs(specsOn(schedule, d), sunOn(this.data, toYmd(d)));
         return { adhan: clock(t.adhan), iqamah: clock(t.iqamah) };
       });
     });
@@ -318,31 +372,40 @@ export class PrayersTab {
     const cells: string[] = [];
     const badDates: number[] = [];
     const messages: string[] = [];
+    const warnings: string[] = [];
     for (const r of rows) {
       const name = PRAYER_NAMES[r.key];
       for (const f of ['adhan', 'iqamah'] as const) {
-        if (!isHhmm(r[f])) {
+        if (!parseSpec(r[f])) {
           cells.push(r.key + f);
-          messages.push(`${name}: this week's ${f} is ${r[f] ? `not a valid time ("${r[f]}")` : 'required'}.`);
+          messages.push(`${name}: this week's ${f} is ${r[f] ? 'not a valid time or number of minutes' : 'required'}.`);
         }
       }
-      if (isHhmm(r.adhan) && isHhmm(r.iqamah) && r.adhan > r.iqamah) {
+      const current = toPair(r.adhan, r.iqamah);
+      const next = effectiveDate ? toPair(r.nextAdhan, r.nextIqamah) : null;
+      const nowBad = current && this.adhanAfterIqamah(current, this.today);
+      if (nowBad) {
         cells.push(r.key + 'adhan');
-        messages.push(`${name}: adhan (${clock(r.adhan)}) is after iqamah (${clock(r.iqamah)}).`);
+        messages.push(`${name}: adhan (${nowBad.adhan}) is after iqamah (${nowBad.iqamah}).`);
       }
       for (const f of ['nextAdhan', 'nextIqamah'] as const) {
-        if (r[f] && !isHhmm(r[f])) {
+        if (r[f] && !parseSpec(r[f])) {
           cells.push(r.key + f);
-          messages.push(`${name}: "${r[f]}" is not a valid time.`);
+          messages.push(`${name}: next week's ${f === 'nextAdhan' ? 'adhan' : 'iqamah'} is not a valid time or number of minutes.`);
         }
       }
       if (!!r.nextAdhan !== !!r.nextIqamah) {
         cells.push(r.key + (r.nextAdhan ? 'nextIqamah' : 'nextAdhan'));
         messages.push(`${name}: fill in both next-week times, or leave both empty.`);
-      } else if (r.nextAdhan && r.nextAdhan > r.nextIqamah) {
-        cells.push(r.key + 'nextAdhan');
-        messages.push(`${name}: next week's adhan (${clock(r.nextAdhan)}) is after its iqamah (${clock(r.nextIqamah)}).`);
       }
+      const nextBad = next && this.adhanAfterIqamah(next, effectiveDate);
+      if (nextBad) {
+        cells.push(r.key + 'nextAdhan');
+        messages.push(`${name}: next week's adhan (${nextBad.adhan}) is after its iqamah (${nextBad.iqamah}).`);
+      }
+      const schedule = nowBad || nextBad ? null : toSchedule(r, effectiveDate, changeDates);
+      const warning = schedule && this.crossing(r.key, schedule);
+      if (warning) warnings.push(warning);
       r.changes.forEach((v, c) => {
         if (parseDelta(v) === null) {
           cells.push(r.key + 'change' + c);
@@ -366,8 +429,36 @@ export class PrayersTab {
         messages.push(`± column ${c + 1}: ${longDate(d)} is already used by another column.`);
       }
     });
-    return { cells, badDates, messages };
+    return { cells, badDates, messages, warnings };
   });
+
+  private clockTimes(pair: SpecPair | null, date: string): { adhan: string; iqamah: string } | null {
+    if (!pair || !date) return null;
+    const t = resolveSpecs(pair, sunOn(this.data, toYmd(date)));
+    return { adhan: minutesToHhmm(t.adhan), iqamah: minutesToHhmm(t.iqamah) };
+  }
+
+  private adhanAfterIqamah(pair: SpecPair, date: string): { adhan: string; iqamah: string } | null {
+    const t = resolveSpecs(pair, sunOn(this.data, toYmd(date)));
+    return t.adhan > t.iqamah ? { adhan: clock(t.adhan), iqamah: clock(t.iqamah) } : null;
+  }
+
+  /** The first day ahead when a sun-based prayer's adhan passes its iqamah, or Fajr's iqamah passes sunrise. */
+  private crossing(key: SalahKey, schedule: PrayerSchedule): string | null {
+    for (let i = 0; i <= LOOKAHEAD_DAYS; i++) {
+      const date = plusDays(this.today, i);
+      const pair = specsOn(schedule, date);
+      if (!followsSun(pair)) continue;
+      const sun = sunOn(this.data, toYmd(date));
+      const { adhan, iqamah } = resolveSpecs(pair, sun);
+      const when = `${PRAYER_NAMES[key]}: on ${longDate(date)}`;
+      if (adhan > iqamah) return `${when} the adhan (${clock(adhan)}) will be after the iqamah (${clock(iqamah)}). Change the iqamah before then.`;
+      if (key === 'fajr' && iqamah >= sun.sunrise) {
+        return `${when} the iqamah (${clock(iqamah)}) will no longer be before sunrise (${clock(sun.sunrise)}). Change it before then.`;
+      }
+    }
+    return null;
+  }
 
   constructor() {
     const stop = onSnapshot(
@@ -396,21 +487,18 @@ export class PrayersTab {
   private fromDocs(docs: Map<string, PrayerDoc>): Form {
     let effectiveDate = '';
     let rolled = false;
-    const pending = new Map<SalahKey, { next: PrayerDoc['next']; changes: Map<string, number> }>();
+    const pending = new Map<SalahKey, { next: PrayerSchedule['next']; changes: Map<string, number> }>();
     const base = PRAYER_KEYS.map((key) => {
       const p = docs.get(key);
-      if (!p || !isHhmm(p.current?.adhan) || !isHhmm(p.current?.iqamah)) {
+      const current = specsOf(p?.current);
+      if (!p || !current) {
         pending.set(key, { next: null, changes: new Map() });
         return { key, adhan: p?.current?.adhan ?? '', iqamah: p?.current?.iqamah ?? '' };
       }
-      const next = p.next && isHhmm(p.next.adhan) && isHhmm(p.next.iqamah) ? p.next : null;
+      const nextSpecs = specsOf(p.next);
+      const next = nextSpecs && { ...nextSpecs, effectiveDate: p.next!.effectiveDate };
       const adjustments = (p.adjustments ?? []).filter(isAdjustment);
-      const schedule: PrayerSchedule = {
-        current: { adhan: hhmmToMinutes(p.current.adhan), iqamah: hhmmToMinutes(p.current.iqamah) },
-        next: next ? { adhan: hhmmToMinutes(next.adhan), iqamah: hhmmToMinutes(next.iqamah), effectiveDate: next.effectiveDate } : null,
-        adjustments,
-      };
-      const now = timesOn(schedule, this.today);
+      const now = specsOn({ current, next, adjustments }, this.today);
       const nextAhead = next && next.effectiveDate > this.today ? next : null;
       if ((next && !nextAhead) || adjustments.some((a) => a.date <= this.today)) rolled = true;
       if (nextAhead) effectiveDate ||= nextAhead.effectiveDate;
@@ -418,7 +506,7 @@ export class PrayersTab {
         next: nextAhead,
         changes: new Map(adjustments.filter((a) => a.date > this.today).map((a) => [a.date, a.minutes])),
       });
-      return { key, adhan: minutesToHhmm(now.adhan), iqamah: minutesToHhmm(now.iqamah) };
+      return { key, adhan: formatSpec(now.adhan), iqamah: formatSpec(now.iqamah) };
     });
     const changeDates = [...new Set([...pending.values()].flatMap((p) => [...p.changes.keys()]))].sort();
     const rows = base.map(({ key, adhan, iqamah }): Row => {
@@ -427,8 +515,8 @@ export class PrayersTab {
         key,
         adhan,
         iqamah,
-        nextAdhan: p.next?.adhan ?? '',
-        nextIqamah: p.next?.iqamah ?? '',
+        nextAdhan: p.next ? formatSpec(p.next.adhan) : '',
+        nextIqamah: p.next ? formatSpec(p.next.iqamah) : '',
         changes: changeDates.map((d) => (p.changes.has(d) ? formatDelta(p.changes.get(d)!) : '')),
       };
     });
@@ -554,8 +642,8 @@ export class PrayersTab {
         const value: PrayerDoc = {
           order,
           name: PRAYER_NAMES[r.key],
-          current: { adhan: r.adhan, iqamah: r.iqamah },
-          next: r.nextAdhan && r.nextIqamah ? { adhan: r.nextAdhan, iqamah: r.nextIqamah, effectiveDate } : null,
+          current: this.toDoc(r.adhan, r.iqamah, this.today),
+          next: r.nextAdhan && r.nextIqamah ? { ...this.toDoc(r.nextAdhan, r.nextIqamah, effectiveDate), effectiveDate } : null,
           adjustments: adjustments.sort((a, b) => a.date.localeCompare(b.date)),
           updatedAt: serverTimestamp(),
           updatedBy: this.auth.email,
@@ -570,6 +658,16 @@ export class PrayersTab {
     } finally {
       this.saving.set(false);
     }
+  }
+
+  /** Clock times as they work out on `date`, plus the rule for each time that has one. */
+  private toDoc(adhan: string, iqamah: string, date: string): TimePair {
+    const pair = toPair(adhan, iqamah)!;
+    return {
+      ...this.clockTimes(pair, date)!,
+      ...(pair.adhan.from !== 'clock' && { adhanRule: formatSpec(pair.adhan) }),
+      ...(pair.iqamah.from !== 'clock' && { iqamahRule: formatSpec(pair.iqamah) }),
+    };
   }
 
   protected onBeforeUnload(e: BeforeUnloadEvent): void {

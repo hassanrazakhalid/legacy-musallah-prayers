@@ -1,7 +1,8 @@
 import { JumuahDoc, minutesToHhmm, PRAYER_KEYS, SalahKey, TimePair } from '../core/firestore-schema';
 import { MasjidData } from '../core/masjid-data';
-import { computeDay, ISNA } from '../core/prayer-calc';
-import { addDays, Ymd, ymdKey, zonedMidnight, zonedYmd } from '../core/zoned-time';
+import { SunDay } from '../core/masjid-parse';
+import { sunMinutes } from '../core/salah-times';
+import { addDays, Ymd, ymdKey, zonedYmd } from '../core/zoned-time';
 
 /**
  * Fills the admin forms from the CSV files the site used before Firestore: the yearly iqamah
@@ -11,6 +12,12 @@ import { addDays, Ymd, ymdKey, zonedMidnight, zonedYmd } from '../core/zoned-tim
 const weekday = ({ y, m, d }: Ymd) => new Date(Date.UTC(y, m - 1, d)).getUTCDay();
 
 export const todayKey = (data: MasjidData) => ymdKey(zonedYmd(new Date(), data.config().masjid.timeZone));
+
+/** That date's sunrise and sunset (minutes after midnight), as the display uses them. */
+export function sunOn(data: MasjidData, ymd: Ymd): SunDay {
+  const { city, region, latitude, longitude, timeZone } = data.config().masjid;
+  return sunMinutes({ location: { name: city, region, lat: latitude, lng: longitude, timeZone }, sun: data.sun() }, ymd);
+}
 
 /** The coming Sunday (a week from today if today is Sunday). */
 export function comingSunday(data: MasjidData): string {
@@ -25,16 +32,9 @@ export interface PrayersFromFiles {
 }
 
 export function prayersFromFiles(data: MasjidData): PrayersFromFiles {
-  const { timeZone, latitude, longitude, city, region } = data.config().masjid;
+  const { timeZone } = data.config().masjid;
   const schedule = data.schedule();
   const today = zonedYmd(new Date(), timeZone);
-
-  const sunsetMinutes = (ymd: Ymd): number => {
-    const published = data.sun().get(ymdKey(ymd));
-    if (published) return published.sunset;
-    const calc = computeDay(ymd, { name: city, region, lat: latitude, lng: longitude, timeZone }, ISNA);
-    return Math.round((calc.maghrib.getTime() - zonedMidnight(ymd, timeZone).getTime()) / 60_000);
-  };
 
   const timesOn = (ymd: Ymd): Record<SalahKey, TimePair> => {
     const day = schedule.get(ymdKey(ymd));
@@ -44,7 +44,7 @@ export function prayersFromFiles(data: MasjidData): PrayersFromFiles {
       fajr: day.fajr,
       dhuhr: day.dhuhr,
       asr: day.asr,
-      maghrib: 'afterSunset' in day.maghrib ? sunsetMinutes(ymd) + day.maghrib.afterSunset : day.maghrib.at,
+      maghrib: 'afterSunset' in day.maghrib ? sunOn(data, ymd).sunset + day.maghrib.afterSunset : day.maghrib.at,
       isha: day.isha,
     };
     const pair = (k: SalahKey): [SalahKey, TimePair] => [

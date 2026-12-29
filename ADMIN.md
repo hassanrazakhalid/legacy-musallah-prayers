@@ -44,6 +44,16 @@ Times are 24-hour `HH:mm` strings in Calgary time; dates are `YYYY-MM-DD`. Anyon
   following week and Save. **Promote next week → this week** does the same move early.
 - A prayer with empty next-week cells keeps its current times.
 
+## Times that follow sunrise or sunset
+
+Each adhan and iqamah has a dropdown: **Fixed time**, or minutes **before/after sunrise** or **sunset**
+(e.g. Fajr adhan 90 before sunrise, Isha adhan 90 after sunset). An iqamah can also be minutes **after adhan**.
+
+- These are worked out again for every date, on the display, the timetable and the calendar files.
+- The page warns when, within the next 60 days, a moving adhan would pass its iqamah, or Fajr's iqamah would reach sunrise.
+- In Firestore the rule is stored beside the clock time as `adhanRule` / `iqamahRule` (`"sunrise-90"`, `"sunset+90"`,
+  `"adhan+10"`). The clock time is then only what the rule came to when it was saved.
+
 ## ± minute columns
 
 - **+ Add date** adds a column at the end. Pick a date and type minutes per prayer, e.g. `+10` or `-15`

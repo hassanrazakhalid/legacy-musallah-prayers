@@ -1,5 +1,5 @@
 import { parseClock, parseCsv } from './csv';
-import { hhmmToMinutes, isAdjustment, isHhmm, isIsoDate, PRAYER_KEYS, PrayerSchedule, SalahKey } from './firestore-schema';
+import { hhmmToMinutes, isAdjustment, isHhmm, isIsoDate, PRAYER_KEYS, PrayerSchedule, SalahKey, specsOf } from './firestore-schema';
 
 /**
  * The masjid's data model and the parsers that read it from the files, iqamah.ca and Firestore.
@@ -165,16 +165,12 @@ export function parseJumuah(text: string, file: string, errors: string[]): Jumua
 /** All five prayers with valid times, or null (so the display falls back to the files). */
 export function parseWeekly(docs: DocData[]): WeeklySchedule | null {
   const out = new Map<SalahKey, WeeklyPrayer>();
-  const times = (v: unknown): SalahTimes | null => {
-    const t = v as Partial<Record<keyof SalahTimes, unknown>> | null | undefined;
-    return t && isHhmm(t.adhan) && isHhmm(t.iqamah) ? { adhan: hhmmToMinutes(t.adhan), iqamah: hhmmToMinutes(t.iqamah) } : null;
-  };
   for (const d of docs) {
     const key = d.id as SalahKey;
     if (!PRAYER_KEYS.includes(key)) continue;
     const data = d.data;
-    const current = times(data['current']);
-    const next = times(data['next']);
+    const current = specsOf(data['current']);
+    const next = specsOf(data['next']);
     const effectiveDate = data['next']?.effectiveDate;
     if (!current) {
       console.warn(`[masjid-data] prayers/${key}: could not read`, data);
