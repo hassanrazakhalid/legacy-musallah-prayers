@@ -57,7 +57,7 @@ export class MasjidData {
   readonly config = signal<MasjidConfig>(DEFAULT_CONFIG);
   /** Iqamah schedule keyed by ISO date (YYYY-MM-DD). */
   readonly schedule = signal<ReadonlyMap<string, IqamahDay>>(new Map());
-  /** Sunrise and sunset from iqamah.ca, keyed by ISO date. */
+  /** Sunrise, Zuhr, Asr and sunset from iqamah.ca, keyed by month and day ("01-31"). */
   readonly sun = signal<ReadonlyMap<string, SunDay>>(new Map());
   /** Jumu'ah from jumuah.csv. */
   readonly fileJumuah = signal<JumuahSlot[]>([]);

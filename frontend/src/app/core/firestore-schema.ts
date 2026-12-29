@@ -25,7 +25,8 @@ export interface TimePair {
   adhan: string;
   iqamah: string;
   /**
-   * Set when the time follows the sun: "sunrise-90", "sunset+90", or (iqamah only) "adhan+10".
+   * Set when the time changes daily: "sunrise-90", "sunset+90", iqamah.ca's "zuhr+0" or "asr+0",
+   * or (iqamah only) "adhan+10".
    * The clock time beside it is then only what it worked out to when saved.
    */
   adhanRule?: string;
@@ -81,11 +82,11 @@ export const isAdjustment = (a: unknown): a is Adjustment =>
   Math.abs((a as Adjustment).minutes) <= 720;
 
 /**
- * How a time is set: `minutes` after midnight ('clock'), or after sunrise, sunset or the prayer's
- * own adhan (negative = before).
+ * How a time is set: `minutes` after midnight ('clock'), or after sunrise, iqamah.ca's Zuhr or Asr,
+ * sunset, or the prayer's own adhan (negative = before).
  */
 export interface TimeSpec {
-  from: 'clock' | 'sunrise' | 'sunset' | 'adhan';
+  from: 'clock' | 'sunrise' | 'zuhr' | 'asr' | 'sunset' | 'adhan';
   minutes: number;
 }
 export interface SpecPair {
@@ -93,10 +94,10 @@ export interface SpecPair {
   iqamah: TimeSpec;
 }
 
-/** "05:40", "sunrise-90", "sunset+90" or "adhan+10" → TimeSpec; null if it's none of these. */
+/** "05:40", "sunrise-90", "zuhr+0", "adhan+10", ... → TimeSpec; null if it's none of these. */
 export function parseSpec(v: unknown): TimeSpec | null {
   if (isHhmm(v)) return { from: 'clock', minutes: hhmmToMinutes(v) };
-  const m = typeof v === 'string' ? v.match(/^(sunrise|sunset|adhan)([+-]\d{1,3})$/) : null;
+  const m = typeof v === 'string' ? v.match(/^(sunrise|zuhr|asr|sunset|adhan)([+-]\d{1,3})$/) : null;
   return m && { from: m[1] as TimeSpec['from'], minutes: Number(m[2]) || 0 };
 }
 
@@ -140,9 +141,12 @@ export function specsOn(p: PrayerSchedule, date: string): SpecPair {
   return { adhan: move(base.adhan), iqamah: move(base.iqamah) };
 }
 
-/** The clock times (minutes after midnight) of a pair on a day with this sunrise and sunset. */
-export function resolveSpecs(p: SpecPair, sun: { sunrise: number; sunset: number }): { adhan: number; iqamah: number } {
-  const at = { clock: 0, sunrise: sun.sunrise, sunset: sun.sunset };
+/** The clock times (minutes after midnight) of a pair on a day with these sun times. */
+export function resolveSpecs(
+  p: SpecPair,
+  sun: Record<'sunrise' | 'zuhr' | 'asr' | 'sunset', number>,
+): { adhan: number; iqamah: number } {
+  const at = { ...sun, clock: 0 };
   const adhan = p.adhan.minutes + (p.adhan.from === 'adhan' ? 0 : at[p.adhan.from]);
   return { adhan, iqamah: p.iqamah.minutes + (p.iqamah.from === 'adhan' ? adhan : at[p.iqamah.from]) };
 }

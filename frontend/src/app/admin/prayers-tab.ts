@@ -26,7 +26,7 @@ import { AdminAuth, errorMessage } from './admin-auth';
 import { comingSunday, prayersFromFiles, sunOn, todayKey } from './from-files';
 import { RuleField } from './rule-field';
 
-/** Times are "HH:mm", or a rule: "sunrise-90", "sunset+90", "adhan+10" (see parseSpec). */
+/** Times are "HH:mm", or a rule: "sunrise-90", "zuhr+0", "adhan+10" (see parseSpec). */
 interface Row {
   key: SalahKey;
   adhan: string;
@@ -89,7 +89,7 @@ function toPair(adhan: string, iqamah: string): SpecPair | null {
   const i = parseSpec(iqamah);
   return a && i && { adhan: a, iqamah: i };
 }
-const followsSun = (p: SpecPair) => [p.adhan.from, p.iqamah.from].some((f) => f === 'sunrise' || f === 'sunset');
+const followsSun = (p: SpecPair) => [p.adhan.from, p.iqamah.from].some((f) => f !== 'clock' && f !== 'adhan');
 
 /** A form row as a schedule, or null while its times aren't valid. */
 function toSchedule(r: Row, effectiveDate: string, changeDates: string[]): PrayerSchedule | null {
@@ -201,6 +201,7 @@ function toSchedule(r: Row, effectiveDate: string, changeDates: string[]): Praye
                     [label]="names[r.key] + ' ' + labels[f]"
                     [defaultAmPm]="r.key === 'fajr' ? 'AM' : 'PM'"
                     [sunMinutes]="r.key === 'maghrib' ? 0 : 90"
+                    [published]="published(r.key, f)"
                     [canFollowAdhan]="f === 'iqamah' || f === 'nextIqamah'"
                     [resolved]="resolved()[i][f]"
                     [resolvedOn]="f.startsWith('next') ? dateLabel() : 'today'"
@@ -250,7 +251,8 @@ function toSchedule(r: Row, effectiveDate: string, changeDates: string[]): Praye
     <p class="help">
       The display shows this week's times, then switches to next week's on {{ dateLabel() }}.
       Leave a prayer's next-week cells empty if it doesn't change. Highlighted cells differ from this week.
-      <br />Before/After sunrise or sunset: the time is worked out again every day. "After adhan" keeps the iqamah that
+      <br />Before/After sunrise or sunset: the time is worked out again every day. "iqamah.ca" uses that site's
+      Zuhr or Asr time for each day. "After adhan" keeps the iqamah that
       many minutes behind the adhan. The small time is what it comes to on the day shown.
       <br />± columns: from that date, adhan and iqamah move by the minutes typed (e.g. <code>+10</code> or
       <code>-15</code>), on top of the times before it, and stay moved. The small time is the resulting iqamah.
@@ -566,6 +568,12 @@ export class PrayersTab {
       changeDates: f.changeDates.filter((_, k) => k !== c),
       rows: f.rows.map((r) => ({ ...r, changes: r.changes.filter((_, k) => k !== c) })),
     }));
+  }
+
+  /** The iqamah.ca time offered for a field: Zuhr's and Asr's adhan have one. */
+  protected published(key: SalahKey, f: TimeKey): '' | 'zuhr' | 'asr' {
+    if (f !== 'adhan' && f !== 'nextAdhan') return '';
+    return key === 'dhuhr' ? 'zuhr' : key === 'asr' ? 'asr' : '';
   }
 
   protected isChanged(r: Row, f: TimeKey): boolean {

@@ -13,7 +13,7 @@ const weekday = ({ y, m, d }: Ymd) => new Date(Date.UTC(y, m - 1, d)).getUTCDay(
 
 export const todayKey = (data: MasjidData) => ymdKey(zonedYmd(new Date(), data.config().masjid.timeZone));
 
-/** That date's sunrise and sunset (minutes after midnight), as the display uses them. */
+/** That date's sunrise, Zuhr, Asr and sunset (minutes after midnight), as the display uses them. */
 export function sunOn(data: MasjidData, ymd: Ymd): SunDay {
   const { city, region, latitude, longitude, timeZone } = data.config().masjid;
   return sunMinutes({ location: { name: city, region, lat: latitude, lng: longitude, timeZone }, sun: data.sun() }, ymd);

@@ -108,7 +108,7 @@ export class PrayerStore {
 
   /**
    * The next date the iqamah schedule changes. From the admin page: the earliest next-week or +/- change date still
-   * ahead. Times set from sunrise or sunset
+   * ahead. Times set from the sun or iqamah.ca
    * drift daily without counting as a change. From the CSV: the next date whose rules differ ("Sunset+ 10 min" counts as unchanged even
    * though its clock time drifts daily). Falls back to next Sunday when no change is ahead.
    */
@@ -288,8 +288,9 @@ export class PrayerStore {
   scheduleFor(ymd: Ymd): DaySchedule {
     const calc = this.sunTimes(ymd);
     const inputs = this.inputs();
-    const { sunrise, sunset } = publishedSun(inputs, ymd, calc);
-    const salah = salahFor(inputs, ymd, { sunrise, sunset });
+    const published = publishedSun(inputs, ymd, calc);
+    const { sunrise, sunset } = published;
+    const salah = salahFor(inputs, ymd, published);
     if (!salah) {
       const sun: DayTimes = { ...calc, sunrise, maghrib: sunset };
       return {

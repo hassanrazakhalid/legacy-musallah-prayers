@@ -28,7 +28,7 @@ export interface AdhanOffsets {
 export interface MasjidConfig {
   masjid: { name: string; city: string; region: string; timeZone: string; latitude: number; longitude: number };
   iqamahSchedules: string[];
-  /** iqamah.ca's salahschedule.js (SALAH_SCHEDULE): only its sunrise and sunset (Maghrib) times are used. */
+  /** iqamah.ca's salahschedule.js (SALAH_SCHEDULE): only its sunrise, Zuhr, Asr and sunset (Maghrib) times are used. */
   salahScheduleUrl: string;
   jumuahFile: string;
   adhanMinutesBeforeIqamah: AdhanOffsets;
@@ -44,9 +44,12 @@ export interface IqamahDay {
   maghrib: { at: number } | { afterSunset: number };
 }
 
-/** Sunrise and sunset for one date, in minutes after local midnight. */
+/** iqamah.ca's sun-based times for one date, in minutes after local midnight. */
 export interface SunDay {
   sunrise: number;
+  /** When Zuhr and Asr begin (their adhan). */
+  zuhr: number;
+  asr: number;
   sunset: number;
 }
 
@@ -128,17 +131,23 @@ export function parseSchedule(text: string, file: string, errors: string[]): [st
   return out;
 }
 
-/** Sunrise and sunset (the Maghrib time) from iqamah.ca's SALAH_SCHEDULE. */
+/**
+ * Sunrise, Zuhr, Asr and sunset (the Maghrib time) from iqamah.ca's SALAH_SCHEDULE, keyed by month
+ * and day ("01-31"): the sun repeats every year, so the year is ignored and the list never runs out.
+ * When the file has a day in two years, the later one is used.
+ */
 export function parseSun(salah: RawSchedule, errors: string[]): Map<string, SunDay> {
   const out = new Map<string, SunDay>();
-  for (const [date, raw] of Object.entries(salah)) {
+  for (const [date, raw] of Object.entries(salah).sort(([a], [b]) => a.localeCompare(b))) {
     const sunrise = parseClock(raw['sunrise'] ?? '');
     const sunset = parseClock(raw['maghrib'] ?? raw['sunset'] ?? '');
-    if (sunrise === null || sunset === null) {
+    const zuhr = parseClock(raw['zuhr'] ?? '');
+    const asr = parseClock(raw['asr'] ?? '');
+    if (sunrise === null || sunset === null || zuhr === null || asr === null) {
       errors.push(`salahschedule.js ${date}: could not read ${JSON.stringify(raw)}`);
       continue;
     }
-    out.set(date, { sunrise, sunset });
+    out.set(date.slice(5), { sunrise, zuhr, asr, sunset });
   }
   return out;
 }

@@ -16,7 +16,7 @@ export interface ScheduleInputs {
   weekly: WeeklySchedule | null;
   /** The CSV iqamah schedule, keyed by ISO date. */
   schedule: ReadonlyMap<string, IqamahDay>;
-  /** iqamah.ca's sunrise and sunset, keyed by ISO date. */
+  /** iqamah.ca's sunrise, Zuhr, Asr and sunset, keyed by month and day ("01-31"). */
   sun: ReadonlyMap<string, SunDay>;
 }
 
@@ -24,30 +24,34 @@ export type DaySalah = Record<SalahKey, { adhan: Date; iqamah: Date }>;
 
 const minutes = (n: number) => n * 60_000;
 
+export type SunTimes = Record<keyof SunDay, Date>;
+
 /**
- * Sunrise and sunset for a date: iqamah.ca's published times when it has the date, otherwise
- * calculated. Sunset is the Maghrib adhan.
+ * Sunrise, Zuhr, Asr and sunset for a date: iqamah.ca's times for that month and day (whatever the
+ * year; Feb 28's for Feb 29), or calculated if it has none. Sunset is the Maghrib adhan.
  */
 export function publishedSun(
   inputs: Pick<ScheduleInputs, 'location' | 'sun'>,
   ymd: Ymd,
   calc: DayTimes,
-): { sunrise: Date; sunset: Date } {
-  const day = inputs.sun.get(ymdKey(ymd));
-  if (!day) return { sunrise: calc.sunrise, sunset: calc.maghrib };
+): SunTimes {
+  const monthDay = ymdKey(ymd).slice(5);
+  const day = inputs.sun.get(monthDay) ?? (monthDay === '02-29' ? inputs.sun.get('02-28') : undefined);
+  if (!day) return { sunrise: calc.sunrise, zuhr: calc.dhuhr, asr: calc.asr, sunset: calc.maghrib };
   const tz = inputs.location.timeZone;
-  return { sunrise: zonedDateTime(ymd, day.sunrise, tz), sunset: zonedDateTime(ymd, day.sunset, tz) };
+  const at = (mins: number) => zonedDateTime(ymd, mins, tz);
+  return { sunrise: at(day.sunrise), zuhr: at(day.zuhr), asr: at(day.asr), sunset: at(day.sunset) };
 }
 
-/** The same sunrise and sunset, in minutes after local midnight. */
+/** The same times, in minutes after local midnight. */
 export function sunMinutes(inputs: Pick<ScheduleInputs, 'location' | 'sun'>, ymd: Ymd): SunDay {
   return toMinutes(publishedSun(inputs, ymd, computeDay(ymd, inputs.location)), ymd, inputs.location.timeZone);
 }
 
-function toMinutes(sun: { sunrise: Date; sunset: Date }, ymd: Ymd, timeZone: string): SunDay {
+function toMinutes(sun: SunTimes, ymd: Ymd, timeZone: string): SunDay {
   const midnight = zonedMidnight(ymd, timeZone).getTime();
   const mins = (d: Date) => Math.round((d.getTime() - midnight) / 60_000);
-  return { sunrise: mins(sun.sunrise), sunset: mins(sun.sunset) };
+  return { sunrise: mins(sun.sunrise), zuhr: mins(sun.zuhr), asr: mins(sun.asr), sunset: mins(sun.sunset) };
 }
 
 /**
@@ -62,7 +66,7 @@ export function weeklyFor(weekly: WeeklySchedule | null, ymd: Ymd): Record<Salah
 }
 
 /** Adhan and iqamah for a date: the admin page's times, else the CSV (adhan = iqamah − minutes). */
-export function salahFor(inputs: ScheduleInputs, ymd: Ymd, sun: { sunrise: Date; sunset: Date }): DaySalah | null {
+export function salahFor(inputs: ScheduleInputs, ymd: Ymd, sun: SunTimes): DaySalah | null {
   const tz = inputs.location.timeZone;
   const at = (mins: number) => zonedDateTime(ymd, mins, tz);
   const weekly = weeklyFor(inputs.weekly, ymd);

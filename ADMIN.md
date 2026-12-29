@@ -48,10 +48,12 @@ Times are 24-hour `HH:mm` strings in Calgary time; dates are `YYYY-MM-DD`. Anyon
 
 Each adhan and iqamah has a dropdown: **Fixed time**, or minutes **before/after sunrise** or **sunset**
 (e.g. Fajr adhan 90 before sunrise, Isha adhan 90 after sunset). An iqamah can also be minutes **after adhan**.
+Zuhr and Asr adhan also offer **iqamah.ca**: that site's Zuhr or Asr time for each day.
 
+- iqamah.ca's times are looked up by month and day only (the year is ignored), so its list never runs out.
 - These are worked out again for every date, on the display, the timetable and the calendar files.
 - The page warns when, within the next 60 days, a moving adhan would pass its iqamah, or Fajr's iqamah would reach sunrise.
-- In Firestore the rule is stored beside the clock time as `adhanRule` / `iqamahRule` (`"sunrise-90"`, `"sunset+90"`,
+- In Firestore the rule is stored beside the clock time as `adhanRule` / `iqamahRule` (`"sunrise-90"`, `"sunset+90"`, `"zuhr+0"`, `"asr+0"`,
   `"adhan+10"`). The clock time is then only what the rule came to when it was saved.
 
 ## ± minute columns

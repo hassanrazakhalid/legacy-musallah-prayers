@@ -23,9 +23,9 @@ Other columns (`Day`, `Day of the Week`) are ignored. For next year, add the new
 
 Dates missing from every schedule show calculated times with a "not in the published schedule" note.
 
-## Sunrise and sunset: iqamah.ca
+## Sunrise, sunset, Zuhr and Asr: iqamah.ca
 
-Sunrise and sunset come from iqamah.ca's `salahschedule.js`, loaded every time the site opens. Sunset is used for Maghrib (`Sunset+ 10 min`). Nothing else in that file is used. `iqamah.ca/salahschedule.js` is a snapshot, used only when iqamah.ca can't be reached. Dates it doesn't cover use calculated sunrise and sunset.
+Sunrise and sunset come from iqamah.ca's `salahschedule.js`, loaded every time the site opens. Sunset is used for Maghrib (`Sunset+ 10 min`). Its Zuhr and Asr times are used when the admin page sets those adhans to *iqamah.ca*. Days are matched by month and day only, ignoring the year. Nothing else in that file is used. `iqamah.ca/salahschedule.js` is a snapshot, used only when iqamah.ca can't be reached. A day it doesn't list uses calculated times.
 
 ## `jumuah.csv`
 

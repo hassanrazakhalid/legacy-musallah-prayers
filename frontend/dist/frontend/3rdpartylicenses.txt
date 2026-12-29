@@ -353,11 +353,6 @@ LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
 OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 --------------------------------------------------------------------------------
-Package: firebase
-License: "Apache-2.0"
-
-
---------------------------------------------------------------------------------
 Package: @firebase/util
 License: "Apache-2.0"
 
@@ -421,6 +416,11 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 Package: @firebase/firestore
+License: "Apache-2.0"
+
+
+--------------------------------------------------------------------------------
+Package: firebase
 License: "Apache-2.0"
 
 
