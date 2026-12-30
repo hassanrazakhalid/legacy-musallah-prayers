@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, inject, signal, ViewEncapsulation } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, signal, viewChild, ViewEncapsulation } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { AppUpdates } from '../core/app-updates';
 import { MasjidData } from '../core/masjid-data';
 import { AdminAuth, errorMessage } from './admin-auth';
 import { JumuahTab } from './jumuah-tab';
@@ -30,6 +31,13 @@ type Tab = 'prayers' | 'jumuah';
           }
         </nav>
       </header>
+
+      @if (updates.ready()) {
+        <p class="notice">
+          A new version of this page is ready. Save or revert your changes, then
+          <button type="button" class="link" (click)="reload()">reload</button>.
+        </p>
+      }
 
       @switch (auth.state()) {
         @case ('loading') {
@@ -88,10 +96,25 @@ type Tab = 'prayers' | 'jumuah';
 export class AdminPage {
   protected readonly auth = inject(AdminAuth);
   protected readonly data = inject(MasjidData);
+  protected readonly updates = inject(AppUpdates);
+  private readonly prayers = viewChild(PrayersTab);
+  private readonly jumuah = viewChild(JumuahTab);
   protected readonly tab = signal<Tab>('prayers');
   protected readonly busy = signal(false);
   protected readonly loginError = signal('');
   protected readonly loginInfo = signal('');
+
+  constructor() {
+    // Switch to a new version as soon as nothing would be lost (not while someone is signing in).
+    effect(() => {
+      const [prayers, jumuah] = [this.prayers(), this.jumuah()];
+      if (this.updates.ready() && prayers && jumuah && !prayers.busy() && !jumuah.busy()) this.reload();
+    });
+  }
+
+  protected reload(): void {
+    location.reload();
+  }
 
   protected async signIn(event: Event, email: string, password: string): Promise<void> {
     event.preventDefault();

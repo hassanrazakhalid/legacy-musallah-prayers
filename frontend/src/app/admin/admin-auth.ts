@@ -92,7 +92,7 @@ export function errorMessage(e: unknown): string {
     case 'unavailable':
       return 'No connection to Firebase. Check the internet connection and try again.';
     case 'permission-denied':
-      return "Permission denied: this account isn't an admin, or the Firestore rules aren't deployed.";
+      return "Not saved: this page may be out of date, so reload it and try again. If that doesn't help, this account isn't an admin or the Firestore rules aren't deployed.";
     default:
       return (e as Error)?.message ?? String(e);
   }

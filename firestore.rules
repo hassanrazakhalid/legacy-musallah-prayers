@@ -26,6 +26,9 @@ service cloud.firestore {
       allow read: if true;
       allow create, update: if isAdmin()
         && key in ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha']
+        // Refuse admin pages left open from an older release, which would drop newer fields
+        // (see PRAYER_FORMAT in firestore-schema.ts).
+        && request.resource.data.format is int && request.resource.data.format >= 2
         && isPair(request.resource.data.current)
         && (request.resource.data.next == null
             || (isPair(request.resource.data.next) && isDate(request.resource.data.next.effectiveDate)));

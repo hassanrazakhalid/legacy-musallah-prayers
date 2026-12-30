@@ -116,6 +116,8 @@ export class JumuahTab {
   protected readonly notice = signal('');
 
   protected readonly dirty = computed(() => JSON.stringify(this.slots()) !== JSON.stringify(this.saved()));
+  /** Unsaved edits, or a save still on its way. */
+  readonly busy = computed(() => this.dirty() || this.saving());
   protected readonly invalid = computed(() => new Set(this.check().cells));
   protected readonly errors = computed(() => this.check().messages);
 

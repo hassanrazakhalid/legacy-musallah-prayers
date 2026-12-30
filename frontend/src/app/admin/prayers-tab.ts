@@ -8,6 +8,7 @@ import {
   isAdjustment,
   minutesToHhmm,
   parseSpec,
+  PRAYER_FORMAT,
   PRAYER_KEYS,
   PRAYER_NAMES,
   PrayerDoc,
@@ -331,6 +332,8 @@ export class PrayersTab {
   protected readonly updated = signal('');
 
   protected readonly dirty = computed(() => JSON.stringify(this.form()) !== JSON.stringify(this.saved()));
+  /** Unsaved edits, or a save still on its way. */
+  readonly busy = computed(() => this.dirty() || this.saving());
   protected readonly hasNext = computed(() => this.form().rows.some((r) => r.nextAdhan || r.nextIqamah));
   protected readonly dateLabel = computed(() => (this.form().effectiveDate ? longDate(this.form().effectiveDate) : '—'));
 
@@ -648,6 +651,7 @@ export class PrayersTab {
           if (date && minutes) adjustments.push({ date, minutes });
         });
         const value: PrayerDoc = {
+          format: PRAYER_FORMAT,
           order,
           name: PRAYER_NAMES[r.key],
           current: this.toDoc(r.adhan, r.iqamah, this.today),

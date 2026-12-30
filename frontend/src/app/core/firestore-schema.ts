@@ -33,7 +33,15 @@ export interface TimePair {
   iqamahRule?: string;
 }
 
+/**
+ * Written with every prayer. An admin page left open from an older release drops fields it doesn't
+ * know when it saves, so the security rules refuse prayers with a lower number. When adding a field
+ * to PrayerDoc, raise this, publish the site, then raise it in firestore.rules.
+ */
+export const PRAYER_FORMAT = 2;
+
 export interface PrayerDoc {
+  format: number;
   order: number;
   name: string;
   /** This week's times. */

@@ -29,7 +29,7 @@ The app can't change `users`; only the console can.
 
 | Collection | Document | Fields |
 |---|---|---|
-| `prayers` | `fajr`, `dhuhr`, `asr`, `maghrib`, `isha` | `current: {adhan, iqamah}`, `next: {adhan, iqamah, effectiveDate} \| null`, `adjustments: [{date, minutes}]`, `order`, `name`, `updatedAt`, `updatedBy` |
+| `prayers` | `fajr`, `dhuhr`, `asr`, `maghrib`, `isha` | `format` (rules refuse saves from older admin pages), `current: {adhan, iqamah}`, `next: {adhan, iqamah, effectiveDate} \| null`, `adjustments: [{date, minutes}]`, `order`, `name`, `updatedAt`, `updatedBy` |
 | `jumuah` | auto id, one per Jumu'ah | `order`, `name`, `adhan`, `khutbah` (or null), `iqamah`, `location`, `updatedAt`, `updatedBy` |
 | `users` | the account's Auth UID | `email`, `name`, `role` (`admin` may edit) |
 
